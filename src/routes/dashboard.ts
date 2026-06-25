@@ -15,8 +15,9 @@ export function createDashboardRouter({ db }: { db: SupabaseClient }) {
       const summary = await getDashboardSummary({ db, companyId, limit: 8 });
       return res.json(summary);
     } catch (error) {
-      console.error("Dashboard summary error:", error);
-      return res.status(500).json({ error: "Unable to fetch dashboard summary." });
+      console.error("Dashboard summary error:", error, { companyId });
+      const message = error instanceof Error ? error.message : "Unable to fetch dashboard summary.";
+      return res.status(500).json({ error: message });
     }
   });
 

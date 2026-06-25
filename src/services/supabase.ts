@@ -206,12 +206,22 @@ export async function reportMonth({
   };
 }
 
+export type ExpenseByCategory = {
+  category: string;
+  amount: number;
+  percentage: number;
+};
+
 export type DashboardSummary = {
   incomeTotal: number;
   expenseTotal: number;
   balance: number;
   recentTransactions: TransactionRow[];
-  kpis: Array<{ label: string; value: string }>;
+  expensesByCategory: ExpenseByCategory[];
+  payrollThisMonth: number;
+  activeProjects: number;
+  pendingInvoices: number;
+  activeVehicles: number;
 };
 
 export async function getDashboardSummary({
@@ -223,44 +233,102 @@ export async function getDashboardSummary({
   companyId: string;
   limit: number;
 }): Promise<DashboardSummary> {
-  const [report, recentResult] = await Promise.all([
+  // Single efficient query using Promise.all to avoid n+1
+  const [transactionsResult, recentResult, expenseByCategoryResult, payrollResult, projectsResult, vehiclesResult] = await Promise.all([
+    // All transactions for income/expense totals
     db
       .from("transactions")
       .select("transaction_type, amount")
       .eq("company_id", companyId)
       .limit(1000),
+    // Recent transactions
     db
       .from("transactions")
       .select("*")
       .eq("company_id", companyId)
       .order("created_at", { ascending: false })
-      .limit(limit)
+      .limit(limit),
+    // Expenses by category
+    db
+      .from("transactions")
+      .select("category_id, amount, expense_categories(name)")
+      .eq("company_id", companyId)
+      .eq("transaction_type", "expense"),
+    // Payroll (active employees salaries)
+    db
+      .from("employees")
+      .select("salary")
+      .eq("company_id", companyId)
+      .eq("status", "active"),
+    // Active projects count
+    db
+      .from("projects")
+      .select("id", { count: "exact", head: true })
+      .eq("company_id", companyId)
+      .eq("status", "active"),
+    // Active vehicles
+    db
+      .from("vehicles")
+      .select("id", { count: "exact", head: true })
+      .eq("company_id", companyId)
+      .in("status", ["available", "in_use"])
   ]);
 
-  if (report.error) throw report.error;
+  if (transactionsResult.error) throw transactionsResult.error;
   if (recentResult.error) throw recentResult.error;
+  if (expenseByCategoryResult.error) throw expenseByCategoryResult.error;
+  if (payrollResult.error) throw payrollResult.error;
 
+  // Calculate income/expense totals
   let incomeTotal = 0;
   let expenseTotal = 0;
-  const rows = (report.data ?? []) as Array<{ transaction_type: "income" | "expense"; amount: string }>;
+  const rows = (transactionsResult.data ?? []) as Array<{ transaction_type: "income" | "expense"; amount: string }>;
   for (const row of rows) {
     const amt = Number(row.amount);
     if (row.transaction_type === "income") incomeTotal += amt;
     else expenseTotal += amt;
   }
 
+  // Calculate expenses by category
+  const categoryMap = new Map<string, number>();
+  const expenseRows = (expenseByCategoryResult.data ?? []) as Array<{
+    category_id: string | null;
+    amount: string;
+    expense_categories: { name: string } | null;
+  }>;
+  for (const row of expenseRows) {
+    const category = row.expense_categories?.name || "Uncategorized";
+    const amt = Number(row.amount);
+    categoryMap.set(category, (categoryMap.get(category) ?? 0) + amt);
+  }
+
+  const expensesByCategory: ExpenseByCategory[] = Array.from(categoryMap.entries())
+    .map(([category, amount]) => ({
+      category,
+      amount,
+      percentage: expenseTotal > 0 ? (amount / expenseTotal) * 100 : 0
+    }))
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 10); // Top 10 categories
+
+  // Calculate payroll
+  const payrollRows = (payrollResult.data ?? []) as Array<{ salary: string | null }>;
+  const payrollThisMonth = payrollRows.reduce((sum, row) => sum + Number(row.salary ?? 0), 0);
+
   const recentTransactions = (recentResult.data ?? []) as TransactionRowDB[];
+  const activeProjects = projectsResult.count ?? 0;
+  const activeVehicles = vehiclesResult.count ?? 0;
 
   return {
     incomeTotal,
     expenseTotal,
     balance: incomeTotal - expenseTotal,
     recentTransactions: recentTransactions.map(normalizeTransactionRow),
-    kpis: [
-      { label: "Active Projects", value: "12" },
-      { label: "Pending Invoices", value: "21" },
-      { label: "Overdue Payments", value: "3" }
-    ]
+    expensesByCategory,
+    payrollThisMonth,
+    activeProjects,
+    pendingInvoices: 0, // TODO: Calculate from invoices table or transactions
+    activeVehicles
   };
 }
 
