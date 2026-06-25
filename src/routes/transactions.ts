@@ -17,7 +17,7 @@ export function createTransactionsRouter({
   const router = express.Router();
 
   router.post("/parse-transaction", async (req, res) => {
-    const { text, company_id } = req.body as { text?: string; company_id?: string };
+    const { text } = req.body as { text?: string };
     if (!text || !text.trim()) {
       return res.status(400).json({ error: "Missing `text`." });
     }
@@ -29,7 +29,7 @@ export function createTransactionsRouter({
       defaultCurrency: env.DEFAULT_CURRENCY
     });
 
-    const companyId = company_id ?? env.DEFAULT_COMPANY_ID;
+    const companyId = req.companyId ?? env.DEFAULT_COMPANY_ID;
 
     const inserted = await insertTransaction({
       db,
@@ -45,14 +45,14 @@ export function createTransactionsRouter({
   });
 
   router.get("/transactions", async (req, res) => {
-    const companyId = (req.query.company_id as string | undefined) ?? env.DEFAULT_COMPANY_ID;
+    const companyId = req.companyId ?? env.DEFAULT_COMPANY_ID;
     const limit = Number(req.query.limit ?? 50);
     const rows = await listTransactions({ db, companyId, limit: Math.min(Math.max(limit, 1), 200) });
     return res.json({ transactions: rows });
   });
 
   router.get("/report/month", async (req, res) => {
-    const companyId = (req.query.company_id as string | undefined) ?? env.DEFAULT_COMPANY_ID;
+    const companyId = req.companyId ?? env.DEFAULT_COMPANY_ID;
     const month = (req.query.month as string | undefined) ?? new Date().toISOString().slice(0, 7); // YYYY-MM
 
     const [yearStr, monthStr] = month.split("-");

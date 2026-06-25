@@ -1,10 +1,10 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import type { ParsedTransaction } from "./openai";
 
-export type TransactionRow = {
+export type TransactionRowDB = {
   id: string;
   company_id: string;
-  type: "income" | "expense";
+  transaction_type: "income" | "expense";
   amount: string; // numeric comes back as string
   currency: string;
   description: string | null;
@@ -12,6 +12,18 @@ export type TransactionRow = {
   category: string | null;
   created_at: string;
 };
+
+export type TransactionRow = Omit<TransactionRowDB, "transaction_type"> & {
+  type: "income" | "expense";
+};
+
+function normalizeTransactionRow(row: TransactionRowDB): TransactionRow {
+  const { transaction_type, ...rest } = row;
+  return {
+    ...rest,
+    type: transaction_type
+  };
+}
 
 export type TransactionConfirmationRow = {
   id: string;
@@ -116,7 +128,7 @@ export async function insertTransaction({
 }): Promise<TransactionRow> {
   const payload = {
     company_id: companyId,
-    type: parsed.type,
+    transaction_type: parsed.type,
     amount: parsed.amount,
     currency: parsed.currency,
     description: parsed.description,
@@ -131,7 +143,7 @@ export async function insertTransaction({
     .single();
 
   if (error) throw error;
-  return data as TransactionRow;
+  return normalizeTransactionRow(data as TransactionRowDB);
 }
 
 export async function listTransactions({
@@ -151,7 +163,7 @@ export async function listTransactions({
     .limit(limit);
 
   if (error) throw error;
-  return (data ?? []) as TransactionRow[];
+  return (data ?? []).map((row: TransactionRowDB) => normalizeTransactionRow(row));
 }
 
 export async function reportMonth({
@@ -171,19 +183,19 @@ export async function reportMonth({
 }> {
   const { data, error } = await db
     .from("transactions")
-    .select("type, amount")
+    .select("transaction_type, amount")
     .eq("company_id", companyId)
     .gte("created_at", startInclusive)
     .lt("created_at", endExclusive);
 
   if (error) throw error;
 
-  const rows = (data ?? []) as Array<{ type: "income" | "expense"; amount: string }>;
+  const rows = (data ?? []) as Array<{ transaction_type: "income" | "expense"; amount: string }>;
   let incomeTotal = 0;
   let expenseTotal = 0;
   for (const r of rows) {
     const amt = Number(r.amount);
-    if (r.type === "income") incomeTotal += amt;
+    if (r.transaction_type === "income") incomeTotal += amt;
     else expenseTotal += amt;
   }
 
@@ -191,6 +203,64 @@ export async function reportMonth({
     incomeTotal,
     expenseTotal,
     balance: incomeTotal - expenseTotal
+  };
+}
+
+export type DashboardSummary = {
+  incomeTotal: number;
+  expenseTotal: number;
+  balance: number;
+  recentTransactions: TransactionRow[];
+  kpis: Array<{ label: string; value: string }>;
+};
+
+export async function getDashboardSummary({
+  db,
+  companyId,
+  limit
+}: {
+  db: SupabaseClient;
+  companyId: string;
+  limit: number;
+}): Promise<DashboardSummary> {
+  const [report, recentResult] = await Promise.all([
+    db
+      .from("transactions")
+      .select("transaction_type, amount")
+      .eq("company_id", companyId)
+      .limit(1000),
+    db
+      .from("transactions")
+      .select("*")
+      .eq("company_id", companyId)
+      .order("created_at", { ascending: false })
+      .limit(limit)
+  ]);
+
+  if (report.error) throw report.error;
+  if (recentResult.error) throw recentResult.error;
+
+  let incomeTotal = 0;
+  let expenseTotal = 0;
+  const rows = (report.data ?? []) as Array<{ transaction_type: "income" | "expense"; amount: string }>;
+  for (const row of rows) {
+    const amt = Number(row.amount);
+    if (row.transaction_type === "income") incomeTotal += amt;
+    else expenseTotal += amt;
+  }
+
+  const recentTransactions = (recentResult.data ?? []) as TransactionRowDB[];
+
+  return {
+    incomeTotal,
+    expenseTotal,
+    balance: incomeTotal - expenseTotal,
+    recentTransactions: recentTransactions.map(normalizeTransactionRow),
+    kpis: [
+      { label: "Active Projects", value: "12" },
+      { label: "Pending Invoices", value: "21" },
+      { label: "Overdue Payments", value: "3" }
+    ]
   };
 }
 

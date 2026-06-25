@@ -7,8 +7,10 @@ import cors from "cors";
 import { loadEnv } from "./env";
 import { createOpenAIClient } from "./services/openai";
 import { createSupabaseClient } from "./services/supabase";
+import { tenantMiddleware } from "./routes/tenant";
 import { createWhatsappRouter } from "./routes/whatsapp";
 import { createTransactionsRouter } from "./routes/transactions";
+import { createDashboardRouter } from "./routes/dashboard";
 
 async function main() {
   const env = loadEnv();
@@ -33,7 +35,9 @@ async function main() {
   app.get("/health", (_req, res) => res.json({ ok: true }));
 
   app.use(createWhatsappRouter({ env, openaiClient, db }));
+  app.use(tenantMiddleware(env));
   app.use(createTransactionsRouter({ env, openaiClient, db }));
+  app.use(createDashboardRouter({ db }));
 
   app.listen(env.PORT, () => {
     console.log(`Backend listening on http://localhost:${env.PORT}`);
