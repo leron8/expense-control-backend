@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import fs from "node:fs";
+import type { ParsedTransaction } from "@shared/finance-types";
 
 export function createOpenAIClient(apiKey: string) {
   return new OpenAI({ apiKey });
@@ -23,14 +24,7 @@ export async function transcribeAudio({
   return result.text;
 }
 
-export type ParsedTransaction = {
-  type: "income" | "expense";
-  amount: number;
-  currency: string;
-  description: string;
-  client: string | null;
-  category: string | null;
-};
+export type OpenAIParsedTransaction = ParsedTransaction;
 
 export async function parseTransactionText({
   client,

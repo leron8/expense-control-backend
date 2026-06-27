@@ -1,21 +1,17 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
-import type { ParsedTransaction } from "./openai";
+import type {
+  TransactionType,
+  TransactionRowDB,
+  TransactionRow,
+  ParsedTransaction,
+  DashboardSummary,
+  ExpenseByCategory
+} from "@shared/finance-types";
 
-export type TransactionRowDB = {
-  id: string;
-  company_id: string;
-  transaction_type: "income" | "expense";
-  amount: string; // numeric comes back as string
-  currency: string;
-  description: string | null;
-  client: string | null;
-  category: string | null;
-  created_at: string;
-};
+const INCOME_TYPES: TransactionType[] = ["income", "adjustment", "refund"];
+const EXPENSE_TYPES: TransactionType[] = ["expense", "payroll"];
 
-export type TransactionRow = Omit<TransactionRowDB, "transaction_type"> & {
-  type: "income" | "expense";
-};
+// Supabase clients return numeric fields as strings.
 
 function normalizeTransactionRow(row: TransactionRowDB): TransactionRow {
   const { transaction_type, ...rest } = row;
@@ -117,6 +113,19 @@ export async function updateConfirmationStatus({
   if (error) throw error;
 }
 
+function buildTransactionPayload({
+  companyId,
+  payload
+}: {
+  companyId: string;
+  payload: Record<string, unknown>;
+}) {
+  return {
+    ...payload,
+    company_id: companyId
+  };
+}
+
 export async function insertTransaction({
   db,
   companyId,
@@ -126,15 +135,29 @@ export async function insertTransaction({
   companyId: string;
   parsed: ParsedTransaction;
 }): Promise<TransactionRow> {
-  const payload = {
-    company_id: companyId,
-    transaction_type: parsed.type,
-    amount: parsed.amount,
-    currency: parsed.currency,
-    description: parsed.description,
-    client: parsed.client,
-    category: parsed.category
-  };
+  const payload = buildTransactionPayload({
+    companyId,
+    payload: {
+      transaction_type: parsed.type,
+      account_id: parsed.account_id ?? null,
+      project_id: parsed.project_id ?? null,
+      supplier_id: parsed.supplier_id ?? null,
+      client_id: parsed.client_id ?? null,
+      employee_id: parsed.employee_id ?? null,
+      vehicle_id: parsed.vehicle_id ?? null,
+      expense_category_id: parsed.expense_category_id ?? null,
+      cost_center_id: parsed.cost_center_id ?? null,
+      amount: parsed.amount,
+      currency: parsed.currency,
+      transaction_date: parsed.transaction_date ?? new Date().toISOString().slice(0, 10),
+      payment_method: parsed.payment_method ?? null,
+      description: parsed.description ?? null,
+      client: parsed.client ?? null,
+      category: parsed.category ?? null,
+      notes: parsed.notes ?? null,
+      receipt_url: parsed.receipt_url ?? null
+    }
+  });
 
   const { data, error } = await db
     .from("transactions")
@@ -144,6 +167,59 @@ export async function insertTransaction({
 
   if (error) throw error;
   return normalizeTransactionRow(data as TransactionRowDB);
+}
+
+export async function createTransaction({
+  db,
+  companyId,
+  payload
+}: {
+  db: SupabaseClient;
+  companyId: string;
+  payload: Record<string, unknown>;
+}): Promise<TransactionRow> {
+  const row = buildTransactionPayload({ companyId, payload });
+  const { data, error } = await db.from("transactions").insert(row).select("*").single();
+
+  if (error) throw error;
+  return normalizeTransactionRow(data as TransactionRowDB);
+}
+
+export async function updateTransaction({
+  db,
+  companyId,
+  transactionId,
+  payload
+}: {
+  db: SupabaseClient;
+  companyId: string;
+  transactionId: string;
+  payload: Record<string, unknown>;
+}): Promise<TransactionRow> {
+  const { data, error } = await db
+    .from("transactions")
+    .update(payload)
+    .eq("id", transactionId)
+    .eq("company_id", companyId)
+    .select("*")
+    .single();
+
+  if (error) throw error;
+  return normalizeTransactionRow(data as TransactionRowDB);
+}
+
+export async function deleteTransaction({
+  db,
+  companyId,
+  transactionId
+}: {
+  db: SupabaseClient;
+  companyId: string;
+  transactionId: string;
+}): Promise<void> {
+  const { error } = await db.from("transactions").delete().eq("id", transactionId).eq("company_id", companyId);
+
+  if (error) throw error;
 }
 
 export async function listTransactions({
@@ -185,18 +261,18 @@ export async function reportMonth({
     .from("transactions")
     .select("transaction_type, amount")
     .eq("company_id", companyId)
-    .gte("created_at", startInclusive)
-    .lt("created_at", endExclusive);
+    .gte("transaction_date", startInclusive)
+    .lt("transaction_date", endExclusive);
 
   if (error) throw error;
 
-  const rows = (data ?? []) as Array<{ transaction_type: "income" | "expense"; amount: string }>;
+  const rows = (data ?? []) as Array<{ transaction_type: TransactionType; amount: string }>;
   let incomeTotal = 0;
   let expenseTotal = 0;
   for (const r of rows) {
     const amt = Number(r.amount);
-    if (r.transaction_type === "income") incomeTotal += amt;
-    else expenseTotal += amt;
+    if (INCOME_TYPES.includes(r.transaction_type)) incomeTotal += amt;
+    else if (EXPENSE_TYPES.includes(r.transaction_type)) expenseTotal += amt;
   }
 
   return {
@@ -206,23 +282,6 @@ export async function reportMonth({
   };
 }
 
-export type ExpenseByCategory = {
-  category: string;
-  amount: number;
-  percentage: number;
-};
-
-export type DashboardSummary = {
-  incomeTotal: number;
-  expenseTotal: number;
-  balance: number;
-  recentTransactions: TransactionRow[];
-  expensesByCategory: ExpenseByCategory[];
-  payrollThisMonth: number;
-  activeProjects: number;
-  pendingInvoices: number;
-  activeVehicles: number;
-};
 
 export async function getDashboardSummary({
   db,
@@ -233,71 +292,81 @@ export async function getDashboardSummary({
   companyId: string;
   limit: number;
 }): Promise<DashboardSummary> {
-  // Single efficient query using Promise.all to avoid n+1
   const [transactionsResult, recentResult, expenseByCategoryResult, payrollResult, projectsResult, vehiclesResult] = await Promise.all([
-    // All transactions for income/expense totals
     db
       .from("transactions")
       .select("transaction_type, amount")
       .eq("company_id", companyId)
       .limit(1000),
-    // Recent transactions
     db
       .from("transactions")
       .select("*")
       .eq("company_id", companyId)
       .order("created_at", { ascending: false })
       .limit(limit),
-    // Expenses by category
     db
       .from("transactions")
-      .select("category_id, amount, expense_categories(name)")
+      .select("expense_category_id, amount")
       .eq("company_id", companyId)
       .eq("transaction_type", "expense"),
-    // Payroll (active employees salaries)
     db
       .from("employees")
       .select("salary")
-      .eq("company_id", companyId)
-      .eq("status", "active"),
-    // Active projects count
+      .eq("company_id", companyId),
     db
       .from("projects")
       .select("id", { count: "exact", head: true })
-      .eq("company_id", companyId)
-      .eq("status", "active"),
-    // Active vehicles
+      .eq("company_id", companyId),
     db
       .from("vehicles")
       .select("id", { count: "exact", head: true })
       .eq("company_id", companyId)
-      .in("status", ["available", "in_use"])
   ]);
 
   if (transactionsResult.error) throw transactionsResult.error;
   if (recentResult.error) throw recentResult.error;
   if (expenseByCategoryResult.error) throw expenseByCategoryResult.error;
   if (payrollResult.error) throw payrollResult.error;
+  if (projectsResult.error) throw projectsResult.error;
+  if (vehiclesResult.error) throw vehiclesResult.error;
 
-  // Calculate income/expense totals
   let incomeTotal = 0;
   let expenseTotal = 0;
-  const rows = (transactionsResult.data ?? []) as Array<{ transaction_type: "income" | "expense"; amount: string }>;
+  const rows = (transactionsResult.data ?? []) as Array<{ transaction_type: TransactionType; amount: string }>;
   for (const row of rows) {
     const amt = Number(row.amount);
-    if (row.transaction_type === "income") incomeTotal += amt;
-    else expenseTotal += amt;
+    if (INCOME_TYPES.includes(row.transaction_type)) incomeTotal += amt;
+    else if (EXPENSE_TYPES.includes(row.transaction_type)) expenseTotal += amt;
   }
 
-  // Calculate expenses by category
   const categoryMap = new Map<string, number>();
   const expenseRows = (expenseByCategoryResult.data ?? []) as Array<{
-    category_id: string | null;
+    expense_category_id: string | null;
     amount: string;
-    expense_categories: { name: string } | null;
   }>;
+
+  const categoryIds = Array.from(
+    new Set(expenseRows.map((row) => row.expense_category_id).filter((id): id is string => Boolean(id)))
+  );
+
+  let categoryNameMap = new Map<string, string>();
+  if (categoryIds.length > 0) {
+    const categoriesResult = await db
+      .from("expense_categories")
+      .select("id, name")
+      .in("id", categoryIds);
+
+    if (!categoriesResult.error) {
+      categoryNameMap = new Map(
+        (categoriesResult.data ?? []).map((row: { id: string; name: string }) => [row.id, row.name])
+      );
+    }
+  }
+
   for (const row of expenseRows) {
-    const category = row.expense_categories?.name || "Uncategorized";
+    const category = row.expense_category_id
+      ? categoryNameMap.get(row.expense_category_id) ?? "Uncategorized"
+      : "Uncategorized";
     const amt = Number(row.amount);
     categoryMap.set(category, (categoryMap.get(category) ?? 0) + amt);
   }
@@ -309,9 +378,8 @@ export async function getDashboardSummary({
       percentage: expenseTotal > 0 ? (amount / expenseTotal) * 100 : 0
     }))
     .sort((a, b) => b.amount - a.amount)
-    .slice(0, 10); // Top 10 categories
+    .slice(0, 10);
 
-  // Calculate payroll
   const payrollRows = (payrollResult.data ?? []) as Array<{ salary: string | null }>;
   const payrollThisMonth = payrollRows.reduce((sum, row) => sum + Number(row.salary ?? 0), 0);
 
@@ -327,8 +395,7 @@ export async function getDashboardSummary({
     expensesByCategory,
     payrollThisMonth,
     activeProjects,
-    pendingInvoices: 0, // TODO: Calculate from invoices table or transactions
+    pendingInvoices: 0,
     activeVehicles
   };
 }
-
