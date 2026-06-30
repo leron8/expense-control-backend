@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import fs from "node:fs";
-import type { ParsedTransaction } from "@shared/finance-types";
+import type { ParsedMovement } from "@shared/finance-types";
 
 export function createOpenAIClient(apiKey: string) {
   return new OpenAI({ apiKey });
@@ -17,16 +17,13 @@ export async function transcribeAudio({
 }): Promise<string> {
   const fileStream = fs.createReadStream(filePath);
   const result = await client.audio.transcriptions.create({
-    // `openai` accepts a ReadStream as "file" for multipart upload.
     file: fileStream,
     model
   });
   return result.text;
 }
 
-export type OpenAIParsedTransaction = ParsedTransaction;
-
-export async function parseTransactionText({
+export async function parseMovementText({
   client,
   model,
   text,
@@ -36,33 +33,40 @@ export async function parseTransactionText({
   model: string;
   text: string;
   defaultCurrency: string;
-}): Promise<ParsedTransaction> {
+}): Promise<ParsedMovement> {
   const prompt = `
-You are an assistant that extracts structured financial transactions from Spanish natural language.
+Eres un asistente que extrae movimientos financieros estructurados a partir de lenguaje natural en español.
 
-Rules:
-- Determine "type" from the meaning of the text:
-  * "Ingreso" => income
-  * "Gasto" => expense
-- Extract "amount" as a number (no currency symbol), assuming the amount in the text refers to the magnitude.
-- Extract "currency". If not explicitly present, use "${defaultCurrency}".
-- Extract "client" if the text mentions who paid or who the income is from (e.g. "cliente Juan").
-  Otherwise set "client" to null.
-- Extract "category" as a short category (e.g. "nómina", "diseño", "comida", "transporte", "otros").
-  If you cannot determine one, set it to null.
-- "description" should be a concise description of the whole transaction in Spanish.
+Reglas:
+- Determina "direction" según el significado del texto:
+  * "Ingreso", "recibí", "depósito", "pago de cliente" => "in"
+  * "Gasto", "pagué", "compra", "gasolina", "nómina" => "out"
+- Determina "movement_kind" según el tipo de movimiento:
+  * Ingresos de clientes => "client_income"
+  * Gastos generales => "expense"
+  * Combustible/gasolina => "fuel_expense"
+  * Nómina/salarios => "payroll_payment"
+  * Transferencias entre cuentas => "internal_transfer"
+  * Pago a proveedores => "supplier_payment"
+  * Comisiones bancarias => "bank_fee"
+  * Pago de impuestos => "tax_payment"
+  * Otros => "adjustment"
+- Extrae "amount" como número (sin símbolo de moneda).
+- Extrae "currency". Si no está presente, usa "${defaultCurrency}".
+- Extrae "description" como una descripción concisa del movimiento en español.
+- "payment_method" puede ser: "cash", "bank_transfer", "card", "cheque", "fuel_card", "credit", "payroll_discount", "other"
 
-Return ONLY valid JSON that matches this shape:
+Devuelve SOLO JSON válido con esta forma:
 {
-  "type": "income" | "expense",
+  "direction": "in" | "out",
+  "movement_kind": "client_income" | "expense" | "fuel_expense" | "payroll_payment" | "internal_transfer" | "supplier_payment" | "bank_fee" | "tax_payment" | "adjustment",
   "amount": number,
   "currency": string,
-  "client": string | null,
-  "category": string | null,
-  "description": string
+  "description": string,
+  "payment_method": "cash" | "bank_transfer" | "card" | "cheque" | "fuel_card" | "credit" | "payroll_discount" | "other" | null
 }
 
-Text:
+Texto:
 ${text}
 `.trim();
 
@@ -77,14 +81,13 @@ ${text}
   });
 
   const content = resp.choices[0]?.message?.content ?? "{}";
-  const parsed = JSON.parse(content) as ParsedTransaction;
+  const parsed = JSON.parse(content) as ParsedMovement;
 
-  // Minimal normalization/safety for the demo.
+  // Normalization
   parsed.amount = Math.abs(Number(parsed.amount));
   parsed.currency = parsed.currency || defaultCurrency;
-  parsed.type = parsed.type === "income" ? "income" : "expense";
+  parsed.direction = parsed.direction === "in" ? "in" : "out";
   parsed.description = parsed.description || text;
 
   return parsed;
 }
-
