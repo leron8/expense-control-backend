@@ -7,13 +7,19 @@
 - Twilio WhatsApp sandbox
 - OpenAI API key
 
-## 1) Create the database table
+## 1) Create the database schema
 
-Run the SQL in `../supabase/transactions.sql` in the Supabase SQL editor (or migrate it).
+Run the SQL files in `db/` in numeric order in the Supabase SQL editor (or migrate them).
+
+For the default demo configuration, also run `db/07_demo_seed.sql`. It creates the company row used by:
+
+```text
+00000000-0000-0000-0000-000000000001
+```
 
 ## 2) Configure environment variables
 
-Copy `backend/.env.example` to `.env` in this folder and fill in values.
+Copy `.env.example` to `.env` in this folder and fill in values.
 
 ## 3) Install + run
 
@@ -89,4 +95,3 @@ curl -s -X POST "http://localhost:3001/webhook/whatsapp" \
   -d 'NumMedia=0' \
   -d 'Body=Gasto quinientos en n%c3%b3mina'
 ```
-
