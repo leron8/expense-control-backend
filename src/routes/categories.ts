@@ -1,0 +1,100 @@
+import { Router, Request, Response } from "express";
+import { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import { requireOrg, requireAdmin } from "../middleware/auth";
+
+const CategorySchema = z.object({
+  name: z.string().min(1).max(200),
+  direction: z.enum(["in", "out"]).default("out"),
+});
+
+export function createCategoriesRouter(db: SupabaseClient) {
+  const router = Router();
+
+  router.get("/", requireOrg(db), async (req: Request, res: Response) => {
+    try {
+      const direction = req.query.direction as string | undefined;
+      let query = db
+        .from("categories")
+        .select("*")
+        .eq("organization_id", req.organizationId!)
+        .eq("is_active", true)
+        .is("deleted_at", null)
+        .order("name");
+
+      if (direction === "in" || direction === "out") {
+        query = query.eq("direction", direction);
+      }
+
+      const { data, error } = await query;
+      if (error) throw error;
+      return res.json({ categories: data ?? [] });
+    } catch (error) {
+      console.error("list categories error:", error);
+      return res.status(500).json({ error: "Error listing categories" });
+    }
+  });
+
+  router.post("/", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const parsed = CategorySchema.parse(req.body);
+      const { data, error } = await db
+        .from("categories")
+        .insert({ ...parsed, organization_id: req.organizationId! })
+        .select("*")
+        .single();
+
+      if (error) throw error;
+      return res.status(201).json({ category: data });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      }
+      console.error("create category error:", error);
+      return res.status(500).json({ error: "Error creating category" });
+    }
+  });
+
+  router.put("/:id", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const parsed = CategorySchema.partial().parse(req.body);
+      if (Object.keys(parsed).length === 0) {
+        return res.status(400).json({ error: "No fields to update." });
+      }
+      const { data, error } = await db
+        .from("categories")
+        .update(parsed)
+        .eq("id", req.params.id)
+        .eq("organization_id", req.organizationId!)
+        .select("*")
+        .single();
+
+      if (error) throw error;
+      return res.json({ category: data });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+      }
+      console.error("update category error:", error);
+      return res.status(500).json({ error: "Error updating category" });
+    }
+  });
+
+  router.delete("/:id", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const { error } = await db
+        .from("categories")
+        .update({ deleted_at: new Date().toISOString(), is_active: false })
+        .eq("id", req.params.id)
+        .eq("organization_id", req.organizationId!);
+
+      if (error) throw error;
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error("delete category error:", error);
+      return res.status(500).json({ error: "Error deleting category" });
+    }
+  });
+
+  return router;
+}

@@ -3,44 +3,114 @@ dotenv.config();
 
 import express from "express";
 import cors from "cors";
-
 import { loadEnv } from "./env";
-import { createOpenAIClient } from "./services/openai";
-import { createSupabaseClient } from "./services/supabase";
-import { tenantMiddleware } from "./routes/tenant";
-import { createWhatsappRouter } from "./routes/whatsapp";
+import { getAnonClient } from "./services/supabase";
+import { requireAuth } from "./middleware/auth";
+import { createAuthRouter } from "./routes/auth";
 import { createTransactionsRouter } from "./routes/transactions";
 import { createDashboardRouter } from "./routes/dashboard";
+import { createClientsRouter } from "./routes/clients";
+import { createSuppliersRouter } from "./routes/suppliers";
+import { createAccountsRouter } from "./routes/accounts";
+import { createCategoriesRouter } from "./routes/categories";
+import { createMessagingRouter } from "./routes/messaging";
+import { createAIRouter } from "./routes/ai";
+import { getMessagingRegistry } from "./messaging/registry";
+import { TwilioProvider, TwilioIncomingHandler } from "./messaging/twilio-provider";
+import { getAIRegistry } from "./ai/registry";
+import { RuleEngineProvider } from "./ai/rule-engine";
+import { OpenAIProvider } from "./ai/openai-provider";
+import { HybridProvider } from "./ai/hybrid-provider";
+import { SessionManager } from "./services/session";
+import { OpenAIAudioTranscriber } from "./audio/openai-transcriber";
 
 async function main() {
   const env = loadEnv();
 
-  const openaiClient = createOpenAIClient(env.OPENAI_API_KEY);
-  const db = createSupabaseClient({
-    url: env.SUPABASE_URL,
-    serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY
+  // Cliente anónimo (respeta RLS, usa auth.users)
+  const db = getAnonClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY);
+
+  // ── Inicializar AI ──────────────────────────────────────────────────
+  const ai = getAIRegistry();
+
+  const ruleEngine = new RuleEngineProvider();
+  ai.registerProvider(ruleEngine, false);
+
+  let openaiProvider = null;
+  if (env.OPENAI_API_KEY) {
+    openaiProvider = new OpenAIProvider({
+      apiKey: env.OPENAI_API_KEY,
+      model: env.OPENAI_MODEL,
+    });
+    ai.registerProvider(openaiProvider, false);
+    console.log(`AI: OpenAI provider registered (model: ${env.OPENAI_MODEL})`);
+  }
+
+  const hybridProvider = new HybridProvider({
+    ruleEngine,
+    openaiProvider,
+    metrics: ai.getMetrics(),
+    confidenceThreshold: 0.6,
   });
+  ai.registerProvider(hybridProvider, true);
+  console.log("AI: Hybrid provider registered (rules first, then OpenAI fallback)");
+  console.log(`AI: Metrics collector active: ${ai.getMetrics().getStats().totalRequests} requests so far`);
+
+  // ── Inicializar mensajería ──────────────────────────────────────────
+  const messaging = getMessagingRegistry();
+  const sessionManager = new SessionManager();
+
+  // Inicializar transcriptor de audio (Whisper) si hay API key de OpenAI
+  let audioTranscriber: OpenAIAudioTranscriber | undefined;
+  if (env.OPENAI_API_KEY) {
+    audioTranscriber = new OpenAIAudioTranscriber({
+      apiKey: env.OPENAI_API_KEY,
+      model: "whisper-1",
+    });
+    console.log("Audio: OpenAI Whisper transcriber registered");
+  }
+
+  if (env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_WHATSAPP_FROM) {
+    const twilioProvider = new TwilioProvider({
+      accountSid: env.TWILIO_ACCOUNT_SID,
+      authToken: env.TWILIO_AUTH_TOKEN,
+      whatsappFrom: env.TWILIO_WHATSAPP_FROM,
+      smsFrom: env.TWILIO_SMS_FROM,
+    });
+    messaging.registerProvider(twilioProvider);
+    messaging.registerIncomingHandler(new TwilioIncomingHandler());
+    console.log("Messaging: Twilio provider registered");
+  } else {
+    console.log("Messaging: Twilio not configured (set TWILIO_* env vars to enable)");
+  }
 
   const app = express();
-  app.use(
-    cors({
-      origin: "*"
-    })
-  );
-
-  // Twilio webhook comes as form-encoded.
-  app.use(express.urlencoded({ extended: false }));
+  app.use(cors({ origin: "*" }));
   app.use(express.json());
+  app.use(express.urlencoded({ extended: false }));
 
-  app.get("/health", (_req, res) => res.json({ ok: true }));
+  // Health
+  app.get("/health", (_req, res) => res.json({ ok: true, service: "caja-facil" }));
 
-  app.use(createWhatsappRouter({ env, openaiClient, db }));
-  app.use(tenantMiddleware(env));
-  app.use(createTransactionsRouter({ env, openaiClient, db }));
-  app.use(createDashboardRouter({ db }));
+  // Auth routes
+  app.use("/auth", createAuthRouter(db, env.APP_URL, env.SUPABASE_SERVICE_ROLE_KEY));
+
+  // AI routes (parseo y métricas - requiere auth)
+  app.use("/api/ai", requireAuth(db), createAIRouter(ai));
+
+  // Messaging webhooks (sin auth - Twilio firma)
+  app.use(createMessagingRouter(messaging, db, ai, sessionManager, audioTranscriber, env.DEFAULT_COMPANY_ID));
+
+  // Protected routes
+  app.use("/api/transactions", requireAuth(db), createTransactionsRouter(db));
+  app.use("/api/dashboard", requireAuth(db), createDashboardRouter(db));
+  app.use("/api/clients", requireAuth(db), createClientsRouter(db));
+  app.use("/api/suppliers", requireAuth(db), createSuppliersRouter(db));
+  app.use("/api/accounts", requireAuth(db), createAccountsRouter(db));
+  app.use("/api/categories", requireAuth(db), createCategoriesRouter(db));
 
   app.listen(env.PORT, () => {
-    console.log(`Backend listening on http://localhost:${env.PORT}`);
+    console.log(`Caja Fácil API running on http://localhost:${env.PORT}`);
   });
 }
 
@@ -48,4 +118,3 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
-
