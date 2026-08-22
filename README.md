@@ -1,97 +1,50 @@
-# Backend (Express + TypeScript)
+# Caja Facil Backend
 
-## Prerequisites
+Express API for the Caja Facil multi-tenant expenses SaaS. It uses Supabase
+Auth and row-level security; protected requests require a bearer token and an
+active organization header.
 
-- Node.js 20+
-- A Supabase project
-- Twilio WhatsApp sandbox
-- OpenAI API key
+## Setup
 
-## 1) Create the database schema
+1. Run `db/01_core_schema.sql`, `db/02_rls_policies.sql`, then
+   `db/03_messaging_endpoints.sql` in Supabase.
+2. Copy `.env.example` to `.env` and provide your Supabase keys.
+3. Run `npm install` followed by `npm run dev`.
 
-Run the SQL files in `db/` in numeric order in the Supabase SQL editor (or migrate them).
+The API listens on `http://localhost:3001` by default.
 
-For the default demo configuration, also run `db/07_demo_seed.sql`. It creates the company row used by:
+## Authentication
+
+Protected routes use:
 
 ```text
-00000000-0000-0000-0000-000000000001
+Authorization: Bearer <Supabase access token>
+x-org-id: <organization UUID>
 ```
 
-## 2) Configure environment variables
+Each request gets its own Supabase client with the caller's JWT, so RLS applies
+to all organization data.
 
-Copy `.env.example` to `.env` in this folder and fill in values.
+## Routes
 
-## 3) Install + run
+- `POST /auth/magic-link`, `POST /auth/onboarding`, `GET /auth/me`
+- `/api/transactions`, `/api/dashboard`, `/api/accounts`, `/api/categories`
+- `/api/clients`, `/api/suppliers`, `/api/ai/parse`
 
-```bash
-cd backend
-npm install
-npm run dev
+## WhatsApp
+
+Inbound WhatsApp is optional. It is enabled only when Twilio credentials,
+`TWILIO_WEBHOOK_URL`, and `SUPABASE_SERVICE_ROLE_KEY` are set. The webhook
+validates Twilio's signature and maps its destination number to an organization
+through `messaging_endpoints`; it never falls back to a default organization.
+
+Create an active endpoint mapping before enabling a webhook:
+
+```sql
+INSERT INTO messaging_endpoints (organization_id, provider, channel, address)
+VALUES ('<organization UUID>', 'twilio', 'whatsapp', '+14155551212');
 ```
 
-- Backend runs at: `http://localhost:3001`
-
-## API endpoints
-
-- `POST /webhook/whatsapp`  
-  Twilio sends an audio `MediaUrl0`. The backend downloads it, transcribes with Whisper, then parses with GPT and inserts into `transactions`.
-- `POST /parse-transaction`  
-  Input: `{ "text": "...", "company_id"?: "uuid" }`
-- `GET /transactions?company_id=uuid&limit=50`
-- `GET /report/month?month=YYYY-MM&company_id=uuid`
-
-## Twilio WhatsApp webhook setup (sandbox)
-
-1. Start your backend locally and expose it with ngrok (example):
-   ```bash
-   ngrok http 3001
-   ```
-2. In the Twilio Console → WhatsApp → Sandbox configuration:
-   - Set **Webhook** URL to: `https://<YOUR_NGROK_URL>/webhook/whatsapp`
-   - Ensure HTTP method is `POST`
-3. Twilio will send fields like:
-   ```text
-   Content-Type: application/x-www-form-urlencoded
-
-   From=whatsapp:+14155551212
-   To=whatsapp:+14155559876
-   NumMedia=1
-   MediaUrl0=https://.../audio.ogg
-   Body=
-   ```
-
-The backend immediately returns TwiML:
-
-```xml
-<Response></Response>
-```
-
-## Example test requests
-
-### Test GPT parsing directly
-
-```bash
-curl -s -X POST "http://localhost:3001/parse-transaction" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "company_id":"00000000-0000-0000-0000-000000000001",
-    "text":"Ingreso mil quinientos del cliente Juan"
-  }'
-```
-
-### Test totals
-
-```bash
-curl -s "http://localhost:3001/report/month?month=2026-03&company_id=00000000-0000-0000-0000-000000000001"
-```
-
-### Test the webhook without audio (text fallback)
-
-Our demo webhook also accepts `Body` text when `NumMedia=0`, so you can test end-to-end without a public audio URL:
-
-```bash
-curl -s -X POST "http://localhost:3001/webhook/whatsapp" \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -d 'NumMedia=0' \
-  -d 'Body=Gasto quinientos en n%c3%b3mina'
-```
+`TWILIO_WEBHOOK_URL` must exactly match the public URL configured in Twilio.
+Confirmation sessions are still in memory, so WhatsApp ingestion is currently
+intended for a single server instance.
