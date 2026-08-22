@@ -81,6 +81,9 @@ export interface IncomingMessageHandler {
    */
   parseIncoming(req: Record<string, unknown>): IncomingMessage;
 
+  /** Reject unauthenticated provider webhooks before parsing their payload. */
+  validateRequest?(headers: Record<string, string | string[] | undefined>, body: Record<string, unknown>): boolean;
+
   /**
    * Genera la respuesta que el proveedor espera (ej. TwiML para Twilio).
    * Retorna { status, body, contentType }.

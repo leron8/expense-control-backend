@@ -12,6 +12,7 @@ const EnvSchema = z.object({
   TWILIO_AUTH_TOKEN: z.string().optional(),
   TWILIO_WHATSAPP_FROM: z.string().optional(),
   TWILIO_SMS_FROM: z.string().optional(),
+  TWILIO_WEBHOOK_URL: z.string().url().optional(),
 
   // OpenAI (AI parsing - opcional)
   OPENAI_API_KEY: z.string().optional(),

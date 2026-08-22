@@ -16,11 +16,11 @@ export function createMessagingRouter(
   ai?: AIRegistry,
   sessionManager?: SessionManager,
   audioTranscriber?: OpenAIAudioTranscriber,
-  defaultCompanyId?: string
 ) {
   const router = Router();
   const sessions = sessionManager ?? new SessionManager();
-  const companyId = defaultCompanyId ?? "00000000-0000-0000-0000-000000000000";
+
+  const sessionUserKey = (from: string, to: string) => `${from}|${to}`;
 
   // Los handlers se registran con su webhookPath como key.
   // Itera los paths conocidos y registra los handlers encontrados.
@@ -34,8 +34,30 @@ export function createMessagingRouter(
 
     router.post(path, async (req: Request, res: Response) => {
       try {
+        if (handler.validateRequest && !handler.validateRequest(req.headers, req.body as Record<string, unknown>)) {
+          return res.status(403).json({ error: "Invalid webhook signature." });
+        }
+
         const incoming = handler.parseIncoming(req.body as Record<string, unknown>);
         console.log(`Incoming ${incoming.channel} from ${incoming.from}: "${incoming.body.slice(0, 100)}"`);
+
+        const { data: endpoint, error: endpointError } = await db
+          .from("messaging_endpoints")
+          .select("organization_id")
+          .eq("provider", "twilio")
+          .eq("channel", incoming.channel)
+          .eq("address", incoming.to)
+          .eq("is_active", true)
+          .maybeSingle();
+
+        if (endpointError) throw endpointError;
+        if (!endpoint) {
+          const response = handler.buildResponse({
+            success: false,
+            message: "Este número no está configurado para registrar movimientos.",
+          });
+          return res.type(response.contentType).status(response.status).send(response.body);
+        }
 
         let replyMessage = "Gracias por tu mensaje. Te responderemos pronto.";
 
@@ -45,7 +67,7 @@ export function createMessagingRouter(
 
         if (isConfirmationResponse && ai) {
           // Buscar sesión pendiente para este usuario
-          const pending = sessions.getLatestByUser(incoming.from);
+          const pending = sessions.getLatestByUser(sessionUserKey(incoming.from, incoming.to));
 
           if (pending) {
             if (normalizedBody === "SI" || normalizedBody === "SÍ") {
@@ -55,7 +77,7 @@ export function createMessagingRouter(
                 const { error } = await db
                   .from("transactions")
                   .insert({
-                    organization_id: companyId,
+                    organization_id: pending.session.organizationId,
                     direction: d.direction,
                     kind: d.kind,
                     amount: d.amount,
@@ -63,7 +85,7 @@ export function createMessagingRouter(
                     description: d.description,
                     payment_method: d.payment_method,
                     transaction_date: new Date().toISOString().slice(0, 10),
-                    status: "completed",
+                    status: "posted",
                   });
 
                 if (error) throw error;
@@ -127,7 +149,7 @@ export function createMessagingRouter(
             const confidencePct = Math.round(d.confidence * 100);
 
             // Crear sesión de confirmación
-            const sessionId = sessions.create(incoming.from, d);
+            sessions.create(sessionUserKey(incoming.from, incoming.to), endpoint.organization_id, d);
 
             replyMessage = [
               `¿Confirmas este registro?`,

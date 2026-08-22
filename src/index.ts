@@ -4,7 +4,7 @@ dotenv.config();
 import express from "express";
 import cors from "cors";
 import { loadEnv } from "./env";
-import { getAnonClient } from "./services/supabase";
+import { getAdminClient, getAnonClient } from "./services/supabase";
 import { requireAuth } from "./middleware/auth";
 import { createAuthRouter } from "./routes/auth";
 import { createTransactionsRouter } from "./routes/transactions";
@@ -78,7 +78,11 @@ async function main() {
       smsFrom: env.TWILIO_SMS_FROM,
     });
     messaging.registerProvider(twilioProvider);
-    messaging.registerIncomingHandler(new TwilioIncomingHandler());
+    if (env.TWILIO_WEBHOOK_URL && env.SUPABASE_SERVICE_ROLE_KEY) {
+      messaging.registerIncomingHandler(new TwilioIncomingHandler(env.TWILIO_AUTH_TOKEN, env.TWILIO_WEBHOOK_URL));
+    } else {
+      console.warn("Messaging: inbound webhooks disabled (set TWILIO_WEBHOOK_URL and SUPABASE_SERVICE_ROLE_KEY)");
+    }
     console.log("Messaging: Twilio provider registered");
   } else {
     console.log("Messaging: Twilio not configured (set TWILIO_* env vars to enable)");
@@ -105,7 +109,10 @@ async function main() {
   app.use("/api/ai", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createAIRouter(ai));
 
   // Messaging webhooks (sin auth - Twilio firma)
-  app.use(createMessagingRouter(messaging, db, ai, sessionManager, audioTranscriber, env.DEFAULT_COMPANY_ID));
+  if (env.SUPABASE_SERVICE_ROLE_KEY) {
+    const messagingDb = getAdminClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
+    app.use(createMessagingRouter(messaging, messagingDb, ai, sessionManager, audioTranscriber));
+  }
 
   // Protected routes
   app.use("/api/transactions", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createTransactionsRouter());

@@ -6,6 +6,7 @@ import type {
   IncomingMessage,
   MessageChannel,
 } from "./types";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 // ── TwilioProvider ─────────────────────────────────────────────────────
 // Implementación concreta del proveedor Twilio.
@@ -104,6 +105,21 @@ function xmlEscape(s: string): string {
 
 export class TwilioIncomingHandler implements IncomingMessageHandler {
   readonly webhookPath = "/webhook/whatsapp";
+
+  constructor(private readonly authToken: string, private readonly webhookUrl: string) {}
+
+  validateRequest(headers: Record<string, string | string[] | undefined>, body: Record<string, unknown>): boolean {
+    const signature = headers["x-twilio-signature"];
+    if (typeof signature !== "string") return false;
+
+    const payload = Object.entries(body)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .reduce((value, [key, item]) => `${value}${key}${String(item ?? "")}`, this.webhookUrl);
+    const expected = createHmac("sha1", this.authToken).update(payload).digest("base64");
+    const expectedBuffer = Buffer.from(expected);
+    const signatureBuffer = Buffer.from(signature);
+    return expectedBuffer.length === signatureBuffer.length && timingSafeEqual(expectedBuffer, signatureBuffer);
+  }
 
   parseIncoming(req: Record<string, unknown>): IncomingMessage {
     const body = req as Record<string, string | undefined>;

@@ -6,6 +6,7 @@ import type { ParsedTransaction } from "../ai/types";
  */
 export type PendingConfirmation = {
   userId: string;
+  organizationId: string;
   parsed: ParsedTransaction;
   createdAt: number;
   expiresAt: number;
@@ -29,12 +30,13 @@ export class SessionManager {
    * Crea una nueva sesión de confirmación.
    * @returns El ID de sesión generado
    */
-  create(userId: string, parsed: ParsedTransaction): string {
+  create(userId: string, organizationId: string, parsed: ParsedTransaction): string {
     const sessionId = `${userId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
     const now = Date.now();
 
     this.sessions.set(sessionId, {
       userId,
+      organizationId,
       parsed,
       createdAt: now,
       expiresAt: now + this.ttlMs,
