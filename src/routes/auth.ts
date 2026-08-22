@@ -1,7 +1,14 @@
 import { Router, Request, Response } from "express";
 import { SupabaseClient } from "@supabase/supabase-js";
+import { getUserClient } from "../services/supabase";
 
-export function createAuthRouter(supabase: SupabaseClient, appUrl: string, serviceRoleKey?: string) {
+export function createAuthRouter(
+  supabase: SupabaseClient,
+  appUrl: string,
+  supabaseUrl: string,
+  anonKey: string,
+  serviceRoleKey?: string,
+) {
   const router = Router();
 
   // ── Magic Link Login ──────────────────────────────────────────────
@@ -110,7 +117,8 @@ export function createAuthRouter(supabase: SupabaseClient, appUrl: string, servi
         return res.status(401).json({ error: "Invalid or expired token." });
       }
 
-      const { data: memberships, error: memError } = await supabase
+      const userDb = getUserClient(supabaseUrl, anonKey, token);
+      const { data: memberships, error: memError } = await userDb
         .from("organization_members")
         .select("role, organizations!inner(id, name, slug, currency)")
         .eq("user_id", user.id);

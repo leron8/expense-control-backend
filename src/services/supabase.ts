@@ -17,6 +17,22 @@ export function getAnonClient(url: string, anonKey: string): SupabaseClient {
   return _anonClient;
 }
 
+/**
+ * Creates an isolated client for one request so PostgREST receives the
+ * caller's JWT and evaluates row-level security against that user.
+ */
+export function getUserClient(url: string, anonKey: string, accessToken: string): SupabaseClient {
+  return createClient(url, anonKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+    global: {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+  });
+}
+
 export function getAdminClient(url: string, serviceRoleKey: string): SupabaseClient {
   if (!_adminClient) {
     _adminClient = createClient(url, serviceRoleKey, {

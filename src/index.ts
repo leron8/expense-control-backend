@@ -93,21 +93,27 @@ async function main() {
   app.get("/health", (_req, res) => res.json({ ok: true, service: "caja-facil" }));
 
   // Auth routes
-  app.use("/auth", createAuthRouter(db, env.APP_URL, env.SUPABASE_SERVICE_ROLE_KEY));
+  app.use("/auth", createAuthRouter(
+    db,
+    env.APP_URL,
+    env.SUPABASE_URL,
+    env.SUPABASE_ANON_KEY,
+    env.SUPABASE_SERVICE_ROLE_KEY,
+  ));
 
   // AI routes (parseo y métricas - requiere auth)
-  app.use("/api/ai", requireAuth(db), createAIRouter(ai));
+  app.use("/api/ai", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createAIRouter(ai));
 
   // Messaging webhooks (sin auth - Twilio firma)
   app.use(createMessagingRouter(messaging, db, ai, sessionManager, audioTranscriber, env.DEFAULT_COMPANY_ID));
 
   // Protected routes
-  app.use("/api/transactions", requireAuth(db), createTransactionsRouter(db));
-  app.use("/api/dashboard", requireAuth(db), createDashboardRouter(db));
-  app.use("/api/clients", requireAuth(db), createClientsRouter(db));
-  app.use("/api/suppliers", requireAuth(db), createSuppliersRouter(db));
-  app.use("/api/accounts", requireAuth(db), createAccountsRouter(db));
-  app.use("/api/categories", requireAuth(db), createCategoriesRouter(db));
+  app.use("/api/transactions", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createTransactionsRouter());
+  app.use("/api/dashboard", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createDashboardRouter());
+  app.use("/api/clients", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createClientsRouter());
+  app.use("/api/suppliers", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createSuppliersRouter());
+  app.use("/api/accounts", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createAccountsRouter());
+  app.use("/api/categories", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createCategoriesRouter());
 
   app.listen(env.PORT, () => {
     console.log(`Caja Fácil API running on http://localhost:${env.PORT}`);

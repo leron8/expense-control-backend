@@ -11,7 +11,7 @@ export function createAIRouter(ai: AIRegistry) {
   const router = Router();
 
   // ── Parse text ─────────────────────────────────────────────────────
-  router.post("/parse", requireOrg, async (req: Request, res: Response) => {
+  router.post("/parse", requireOrg(), async (req: Request, res: Response) => {
     try {
       const { text } = ParseSchema.parse(req.body);
       const result = await ai.parse(text);

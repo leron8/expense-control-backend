@@ -1,12 +1,12 @@
 import { Router, Request, Response } from "express";
-import { SupabaseClient } from "@supabase/supabase-js";
 import { requireOrg } from "../middleware/auth";
 
-export function createDashboardRouter(db: SupabaseClient) {
+export function createDashboardRouter() {
   const router = Router();
 
-  router.get("/", requireOrg(db), async (req: Request, res: Response) => {
+  router.get("/", requireOrg(), async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const orgId = req.organizationId!;
 
       // 1) Totals de ingresos y gastos (transacciones posted, no eliminadas)

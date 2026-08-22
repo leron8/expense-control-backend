@@ -1,5 +1,4 @@
 import { Router, Request, Response } from "express";
-import { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireOrg, requireAdmin } from "../middleware/auth";
 
@@ -8,11 +7,12 @@ const CategorySchema = z.object({
   direction: z.enum(["in", "out"]).default("out"),
 });
 
-export function createCategoriesRouter(db: SupabaseClient) {
+export function createCategoriesRouter() {
   const router = Router();
 
-  router.get("/", requireOrg(db), async (req: Request, res: Response) => {
+  router.get("/", requireOrg(), async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const direction = req.query.direction as string | undefined;
       let query = db
         .from("categories")
@@ -35,8 +35,9 @@ export function createCategoriesRouter(db: SupabaseClient) {
     }
   });
 
-  router.post("/", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.post("/", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const parsed = CategorySchema.parse(req.body);
       const { data, error } = await db
         .from("categories")
@@ -55,8 +56,9 @@ export function createCategoriesRouter(db: SupabaseClient) {
     }
   });
 
-  router.put("/:id", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.put("/:id", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const parsed = CategorySchema.partial().parse(req.body);
       if (Object.keys(parsed).length === 0) {
         return res.status(400).json({ error: "No fields to update." });
@@ -80,8 +82,9 @@ export function createCategoriesRouter(db: SupabaseClient) {
     }
   });
 
-  router.delete("/:id", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.delete("/:id", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const { error } = await db
         .from("categories")
         .update({ deleted_at: new Date().toISOString(), is_active: false })

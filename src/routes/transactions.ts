@@ -1,5 +1,4 @@
 import { Router, Request, Response } from "express";
-import { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireOrg, requireAdmin } from "../middleware/auth";
 
@@ -24,12 +23,13 @@ const TxCreateSchema = z.object({
 
 const TxUpdateSchema = TxCreateSchema.partial();
 
-export function createTransactionsRouter(db: SupabaseClient) {
+export function createTransactionsRouter() {
   const router = Router();
 
   // ── List ──────────────────────────────────────────────────────────
-  router.get("/", requireOrg(db), async (req: Request, res: Response) => {
+  router.get("/", requireOrg(), async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const orgId = req.organizationId!;
       const limit = Math.min(Math.max(Number(req.query.limit ?? 50), 1), 200);
       const direction = req.query.direction as string | undefined;
@@ -92,8 +92,9 @@ export function createTransactionsRouter(db: SupabaseClient) {
   });
 
   // ── Get single ────────────────────────────────────────────────────
-  router.get("/:id", requireOrg(db), async (req: Request, res: Response) => {
+  router.get("/:id", requireOrg(), async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const { data, error } = await db
         .from("transactions")
         .select(`
@@ -148,8 +149,9 @@ export function createTransactionsRouter(db: SupabaseClient) {
   });
 
   // ── Create ────────────────────────────────────────────────────────
-  router.post("/", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.post("/", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const parsed = TxCreateSchema.parse(req.body);
       const payload = {
         ...parsed,
@@ -177,8 +179,9 @@ export function createTransactionsRouter(db: SupabaseClient) {
   });
 
   // ── Update ────────────────────────────────────────────────────────
-  router.put("/:id", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.put("/:id", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const parsed = TxUpdateSchema.parse(req.body);
       const cleanPayload = Object.fromEntries(
         Object.entries(parsed).filter(([, v]) => v !== undefined)
@@ -216,8 +219,9 @@ export function createTransactionsRouter(db: SupabaseClient) {
   });
 
   // ── Delete (soft) ─────────────────────────────────────────────────
-  router.delete("/:id", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.delete("/:id", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const { error } = await db
         .from("transactions")
         .update({ deleted_at: new Date().toISOString() })

@@ -1,5 +1,4 @@
 import { Router, Request, Response } from "express";
-import { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireOrg, requireAdmin } from "../middleware/auth";
 
@@ -10,11 +9,12 @@ const SupplierSchema = z.object({
   notes: z.string().nullable().optional(),
 });
 
-export function createSuppliersRouter(db: SupabaseClient) {
+export function createSuppliersRouter() {
   const router = Router();
 
-  router.get("/", requireOrg(db), async (req: Request, res: Response) => {
+  router.get("/", requireOrg(), async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const { data, error } = await db
         .from("suppliers")
         .select("*")
@@ -31,8 +31,9 @@ export function createSuppliersRouter(db: SupabaseClient) {
     }
   });
 
-  router.post("/", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.post("/", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const parsed = SupplierSchema.parse(req.body);
       const { data, error } = await db
         .from("suppliers")
@@ -51,8 +52,9 @@ export function createSuppliersRouter(db: SupabaseClient) {
     }
   });
 
-  router.put("/:id", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.put("/:id", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const parsed = SupplierSchema.partial().parse(req.body);
       if (Object.keys(parsed).length === 0) {
         return res.status(400).json({ error: "No fields to update." });
@@ -76,8 +78,9 @@ export function createSuppliersRouter(db: SupabaseClient) {
     }
   });
 
-  router.delete("/:id", requireOrg(db), requireAdmin, async (req: Request, res: Response) => {
+  router.delete("/:id", requireOrg(), requireAdmin, async (req: Request, res: Response) => {
     try {
+      const db = req.supabase!;
       const { error } = await db
         .from("suppliers")
         .update({ deleted_at: new Date().toISOString(), is_active: false })
