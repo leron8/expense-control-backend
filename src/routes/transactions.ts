@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireOrg, requireAdmin } from "../middleware/auth";
 
@@ -22,6 +23,37 @@ const TxCreateSchema = z.object({
 }).strip();
 
 const TxUpdateSchema = TxCreateSchema.partial();
+
+const referenceTables = {
+  account_id: "accounts",
+  client_id: "clients",
+  supplier_id: "suppliers",
+  category_id: "categories",
+} as const;
+
+class InvalidTransactionReferenceError extends Error {}
+
+async function validateOrganizationReferences(
+  db: SupabaseClient,
+  organizationId: string,
+  payload: Partial<Record<keyof typeof referenceTables, string | null | undefined>>,
+): Promise<void> {
+  await Promise.all(Object.entries(referenceTables).map(async ([field, table]) => {
+    const id = payload[field as keyof typeof referenceTables];
+    if (!id) return;
+
+    const { data, error } = await db
+      .from(table)
+      .select("id")
+      .eq("id", id)
+      .eq("organization_id", organizationId)
+      .is("deleted_at", null)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) throw new InvalidTransactionReferenceError(`${field} does not belong to this organization.`);
+  }));
+}
 
 export function createTransactionsRouter() {
   const router = Router();
@@ -159,6 +191,8 @@ export function createTransactionsRouter() {
         transaction_date: parsed.transaction_date ?? new Date().toISOString().slice(0, 10),
       };
 
+      await validateOrganizationReferences(db, req.organizationId!, payload);
+
       const { data, error } = await db
         .from("transactions")
         .insert(payload)
@@ -171,6 +205,9 @@ export function createTransactionsRouter() {
       if (error instanceof z.ZodError) {
         const message = error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
         return res.status(400).json({ error: message });
+      }
+      if (error instanceof InvalidTransactionReferenceError) {
+        return res.status(400).json({ error: error.message });
       }
       console.error("create transaction error:", error);
       const message = error instanceof Error ? error.message : "Error creating transaction";
@@ -190,6 +227,8 @@ export function createTransactionsRouter() {
       if (Object.keys(cleanPayload).length === 0) {
         return res.status(400).json({ error: "No fields to update." });
       }
+
+      await validateOrganizationReferences(db, req.organizationId!, cleanPayload);
 
       const { data, error } = await db
         .from("transactions")
@@ -211,6 +250,9 @@ export function createTransactionsRouter() {
       if (error instanceof z.ZodError) {
         const message = error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
         return res.status(400).json({ error: message });
+      }
+      if (error instanceof InvalidTransactionReferenceError) {
+        return res.status(400).json({ error: error.message });
       }
       console.error("update transaction error:", error);
       const message = error instanceof Error ? error.message : "Error updating transaction";
