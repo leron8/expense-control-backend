@@ -30,26 +30,13 @@ export class TwilioProvider implements MessagingProvider {
   readonly supportedChannels: MessageChannel[] = ["whatsapp", "sms"];
 
   private config: TwilioConfig;
-  private twilioClient: any = null;
 
   constructor(config: TwilioConfig) {
     this.config = config;
   }
 
-  /**
-   * Inicializa (lazy) el cliente Twilio.
-   * Se hace bajo demanda para no forzar la dependencia en startups.
-   */
-  private async getClient(): Promise<any> {
-    if (!this.twilioClient) {
-      const twilio = await import("twilio");
-      this.twilioClient = new (twilio as any)(this.config.accountSid, this.config.authToken);
-    }
-    return this.twilioClient;
-  }
-
   async send(params: SendMessageParams): Promise<SendMessageResult> {
-    const client = await this.getClient();
+    const axios = (await import("axios")).default;
 
     let from: string;
     if (params.channel === "whatsapp") {
@@ -60,11 +47,17 @@ export class TwilioProvider implements MessagingProvider {
       throw new Error(`Channel "${params.channel}" not supported by TwilioProvider`);
     }
 
-    const message = await client.messages.create({
-      from,
-      to: params.channel === "whatsapp" ? `whatsapp:${params.to}` : params.to,
-      body: params.body,
+    const body = new URLSearchParams({
+      From: from,
+      To: params.channel === "whatsapp" ? `whatsapp:${params.to}` : params.to,
+      Body: params.body,
     });
+    const response = await axios.post<{ sid: string; status: string }>(
+      `https://api.twilio.com/2010-04-01/Accounts/${this.config.accountSid}/Messages.json`,
+      body,
+      { auth: { username: this.config.accountSid, password: this.config.authToken } },
+    );
+    const message = response.data;
 
     return {
       providerMessageId: message.sid,
@@ -75,8 +68,11 @@ export class TwilioProvider implements MessagingProvider {
 
   async healthCheck(): Promise<{ ok: boolean; message?: string }> {
     try {
-      const client = await this.getClient();
-      await client.messages.list({ limit: 1 });
+      const axios = (await import("axios")).default;
+      await axios.get(
+        `https://api.twilio.com/2010-04-01/Accounts/${this.config.accountSid}/Messages.json?PageSize=1`,
+        { auth: { username: this.config.accountSid, password: this.config.authToken } },
+      );
       return { ok: true, message: "Twilio credentials are valid" };
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
