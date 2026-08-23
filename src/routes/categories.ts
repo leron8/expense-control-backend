@@ -3,9 +3,22 @@ import { z } from "zod";
 import { requireOrg, requireAdmin } from "../middleware/auth";
 
 const CategorySchema = z.object({
-  name: z.string().min(1).max(200),
+  name: z.string().trim().min(1).max(200),
   direction: z.enum(["in", "out"]).default("out"),
 });
+
+type PersistError = {
+  code?: string;
+};
+
+function getCategoryPersistErrorMessage(error: unknown) {
+  const candidate = error as PersistError;
+  if (candidate?.code === "23505") {
+    return "Ya existe una categoría con ese nombre para este tipo de movimiento.";
+  }
+
+  return "Error al guardar la categoría.";
+}
 
 export function createCategoriesRouter() {
   const router = Router();
@@ -52,7 +65,8 @@ export function createCategoriesRouter() {
         return res.status(400).json({ error: error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
       }
       console.error("create category error:", error);
-      return res.status(500).json({ error: "Error creating category" });
+      const status = (error as PersistError)?.code === "23505" ? 409 : 500;
+      return res.status(status).json({ error: getCategoryPersistErrorMessage(error) });
     }
   });
 
@@ -68,6 +82,7 @@ export function createCategoriesRouter() {
         .update(parsed)
         .eq("id", req.params.id)
         .eq("organization_id", req.organizationId!)
+        .is("deleted_at", null)
         .select("*")
         .single();
 
@@ -78,7 +93,8 @@ export function createCategoriesRouter() {
         return res.status(400).json({ error: error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
       }
       console.error("update category error:", error);
-      return res.status(500).json({ error: "Error updating category" });
+      const status = (error as PersistError)?.code === "23505" ? 409 : 500;
+      return res.status(status).json({ error: getCategoryPersistErrorMessage(error) });
     }
   });
 
@@ -87,9 +103,10 @@ export function createCategoriesRouter() {
       const db = req.supabase!;
       const { error } = await db
         .from("categories")
-        .update({ deleted_at: new Date().toISOString(), is_active: false })
+        .delete()
         .eq("id", req.params.id)
-        .eq("organization_id", req.organizationId!);
+        .eq("organization_id", req.organizationId!)
+        .is("deleted_at", null);
 
       if (error) throw error;
       return res.json({ ok: true });

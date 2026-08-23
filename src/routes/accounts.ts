@@ -3,11 +3,33 @@ import { z } from "zod";
 import { requireOrg, requireAdmin } from "../middleware/auth";
 
 const AccountSchema = z.object({
-  name: z.string().min(1).max(200),
-  account_type: z.enum(["bank", "cash", "credit_card", "other"]),
+  name: z.string().trim().min(1).max(200),
+  account_type: z.enum(["bank", "cash", "credit_card", "other"]).default("cash"),
   currency: z.string().trim().toUpperCase().min(1).max(12).default("MXN"),
-  opening_balance: z.coerce.number().default(0),
+  opening_balance: z.coerce.number().finite().default(0),
 });
+
+type PersistError = {
+  code?: string;
+};
+
+function getAccountPersistErrorMessage(error: unknown) {
+  const candidate = error as PersistError;
+  if (candidate?.code === "23505") {
+    return "Ya existe una cuenta con ese nombre.";
+  }
+
+  return "Error al guardar la cuenta.";
+}
+
+function getAccountDeleteErrorMessage(error: unknown) {
+  const candidate = error as PersistError;
+  if (candidate?.code === "23503") {
+    return "No puedes eliminar esta cuenta porque tiene movimientos relacionados.";
+  }
+
+  return "Error deleting account";
+}
 
 export function createAccountsRouter() {
   const router = Router();
@@ -48,7 +70,8 @@ export function createAccountsRouter() {
         return res.status(400).json({ error: error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
       }
       console.error("create account error:", error);
-      return res.status(500).json({ error: "Error creating account" });
+      const status = (error as PersistError)?.code === "23505" ? 409 : 500;
+      return res.status(status).json({ error: getAccountPersistErrorMessage(error) });
     }
   });
 
@@ -64,6 +87,7 @@ export function createAccountsRouter() {
         .update(parsed)
         .eq("id", req.params.id)
         .eq("organization_id", req.organizationId!)
+        .is("deleted_at", null)
         .select("*")
         .single();
 
@@ -74,7 +98,8 @@ export function createAccountsRouter() {
         return res.status(400).json({ error: error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
       }
       console.error("update account error:", error);
-      return res.status(500).json({ error: "Error updating account" });
+      const status = (error as PersistError)?.code === "23505" ? 409 : 500;
+      return res.status(status).json({ error: getAccountPersistErrorMessage(error) });
     }
   });
 
@@ -83,15 +108,17 @@ export function createAccountsRouter() {
       const db = req.supabase!;
       const { error } = await db
         .from("accounts")
-        .update({ deleted_at: new Date().toISOString(), is_active: false })
+        .delete()
         .eq("id", req.params.id)
-        .eq("organization_id", req.organizationId!);
+        .eq("organization_id", req.organizationId!)
+        .is("deleted_at", null);
 
       if (error) throw error;
       return res.json({ ok: true });
     } catch (error) {
       console.error("delete account error:", error);
-      return res.status(500).json({ error: "Error deleting account" });
+      const status = (error as PersistError)?.code === "23503" ? 409 : 500;
+      return res.status(status).json({ error: getAccountDeleteErrorMessage(error) });
     }
   });
 
