@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js"
+    "prestart": "npm run build",
+    "start": "node dist/expense-control-backend/src/index.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",
