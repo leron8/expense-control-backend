@@ -28,9 +28,13 @@ to all organization data.
 
 ## Routes
 
-- `POST /auth/magic-link`, `POST /auth/onboarding`, `GET /auth/me`
+- `POST /auth/login`, `POST /auth/register`, `POST /auth/forgot-password`
+- `POST /auth/update-password`, `POST /auth/onboarding`, `GET /auth/me`
 - `/api/transactions`, `/api/dashboard`, `/api/accounts`, `/api/categories`
 - `/api/clients`, `/api/suppliers`, `/api/ai/parse`
+
+The legacy `POST /auth/magic-link` route is still present in the backend for a
+future rollback, but the current UI no longer calls it.
 
 `GET /auth/me` now guarantees that a first-time user has at least one
 workspace. If the caller has no memberships yet, the database creates a

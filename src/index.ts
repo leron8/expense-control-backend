@@ -29,6 +29,9 @@ async function main() {
 
   // Cliente anónimo (respeta RLS, usa auth.users)
   const db = getAnonClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY);
+  const adminDb = env.SUPABASE_SERVICE_ROLE_KEY
+    ? getAdminClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY)
+    : null;
 
   // ── Inicializar AI ──────────────────────────────────────────────────
   const ai = getAIRegistry();
@@ -99,6 +102,7 @@ async function main() {
   // Auth routes
   app.use("/auth", createAuthRouter(
     db,
+    adminDb,
     env.APP_URL,
     env.SUPABASE_URL,
     env.SUPABASE_ANON_KEY,
@@ -108,9 +112,8 @@ async function main() {
   app.use("/api/ai", requireAuth(db, env.SUPABASE_URL, env.SUPABASE_ANON_KEY), createAIRouter(ai));
 
   // Messaging webhooks (sin auth - Twilio firma)
-  if (env.SUPABASE_SERVICE_ROLE_KEY) {
-    const messagingDb = getAdminClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
-    app.use(createMessagingRouter(messaging, messagingDb, ai, sessionManager, audioTranscriber));
+  if (adminDb) {
+    app.use(createMessagingRouter(messaging, adminDb, ai, sessionManager, audioTranscriber));
   }
 
   // Protected routes
