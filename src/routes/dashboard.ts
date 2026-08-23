@@ -1,5 +1,35 @@
 import { Router, Request, Response } from "express";
+import { z } from "zod";
 import { requireOrg } from "../middleware/auth";
+
+const DateRangeSchema = z.object({
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+}).refine(
+  ({ start_date, end_date }) => !start_date || !end_date || start_date <= end_date,
+  {
+    message: "start_date must be less than or equal to end_date.",
+    path: ["end_date"],
+  },
+);
+
+function applyDateRange<T extends { gte: (...args: any[]) => T; lte: (...args: any[]) => T }>(
+  query: T,
+  startDate?: string,
+  endDate?: string,
+) {
+  let nextQuery = query;
+
+  if (startDate) {
+    nextQuery = nextQuery.gte("transaction_date", startDate);
+  }
+
+  if (endDate) {
+    nextQuery = nextQuery.lte("transaction_date", endDate);
+  }
+
+  return nextQuery;
+}
 
 export function createDashboardRouter() {
   const router = Router();
@@ -8,14 +38,19 @@ export function createDashboardRouter() {
     try {
       const db = req.supabase!;
       const orgId = req.organizationId!;
+      const { start_date: startDate, end_date: endDate } = DateRangeSchema.parse(req.query);
 
       // 1) Totals de ingresos y gastos (transacciones posted, no eliminadas)
-      const { data: totals, error: totalsErr } = await db
+      const { data: totals, error: totalsErr } = await applyDateRange(
+        db
         .from("transactions")
         .select("direction, amount")
         .eq("organization_id", orgId)
         .eq("status", "posted")
-        .is("deleted_at", null);
+        .is("deleted_at", null),
+        startDate,
+        endDate,
+      );
 
       if (totalsErr) throw totalsErr;
 
@@ -28,7 +63,8 @@ export function createDashboardRouter() {
       }
 
       // 2) Transacciones recientes (con joins para nombres)
-      const { data: recent, error: recentErr } = await db
+      const { data: recent, error: recentErr } = await applyDateRange(
+        db
         .from("transactions")
         .select(`
           *,
@@ -41,7 +77,10 @@ export function createDashboardRouter() {
         .is("deleted_at", null)
         .order("transaction_date", { ascending: false })
         .order("created_at", { ascending: false })
-        .limit(8);
+        .limit(8),
+        startDate,
+        endDate,
+      );
 
       if (recentErr) throw recentErr;
 
@@ -69,19 +108,28 @@ export function createDashboardRouter() {
       }));
 
       // 3) Gastos por categoría
-      const { data: expenseRows, error: expErr } = await db
+      const { data: expenseRows, error: expErr } = await applyDateRange(
+        db
         .from("transactions")
         .select("category_id, amount, categories!category_id(name)")
         .eq("organization_id", orgId)
         .eq("direction", "out")
         .eq("status", "posted")
-        .is("deleted_at", null);
+        .is("deleted_at", null),
+        startDate,
+        endDate,
+      );
 
       if (expErr) throw expErr;
 
       const catMap = new Map<string, number>();
-      for (const row of (expenseRows ?? []) as Array<{ category_id: string | null; amount: string | number; categories?: { name: string } | null }>) {
-        const catName = row.categories?.name ?? "Sin categoría";
+      for (const row of (expenseRows ?? []) as Array<{
+        category_id: string | null;
+        amount: string | number;
+        categories?: { name: string } | Array<{ name: string }> | null;
+      }>) {
+        const categoryRecord = Array.isArray(row.categories) ? row.categories[0] : row.categories;
+        const catName = categoryRecord?.name ?? "Sin categoría";
         const amt = Number(row.amount);
         catMap.set(catName, (catMap.get(catName) ?? 0) + amt);
       }
@@ -115,13 +163,17 @@ export function createDashboardRouter() {
       }));
 
       if (accountIds.length > 0) {
-        const { data: movements } = await db
-          .from("transactions")
-          .select("account_id, direction, amount")
-          .eq("organization_id", orgId)
-          .eq("status", "posted")
-          .is("deleted_at", null)
-          .in("account_id", accountIds);
+        const { data: movements } = await applyDateRange(
+          db
+            .from("transactions")
+            .select("account_id, direction, amount")
+            .eq("organization_id", orgId)
+            .eq("status", "posted")
+            .is("deleted_at", null)
+            .in("account_id", accountIds),
+          undefined,
+          endDate,
+        );
 
         for (const tx of (movements ?? []) as Array<{ account_id: string; direction: string; amount: string | number }>) {
           const balance = accountBalances.find((b: any) => b.account_id === tx.account_id);
@@ -141,6 +193,9 @@ export function createDashboardRouter() {
         accountBalances,
       });
     } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.issues.map((issue) => issue.message).join("; ") });
+      }
       console.error("Dashboard error:", error);
       const message = error instanceof Error ? error.message : "Error fetching dashboard";
       return res.status(500).json({ error: message });
