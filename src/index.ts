@@ -102,7 +102,6 @@ async function main() {
     env.APP_URL,
     env.SUPABASE_URL,
     env.SUPABASE_ANON_KEY,
-    env.SUPABASE_SERVICE_ROLE_KEY,
   ));
 
   // AI routes (parseo y métricas - requiere auth)

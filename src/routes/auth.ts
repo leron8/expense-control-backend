@@ -2,12 +2,21 @@ import { Router, Request, Response } from "express";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { getUserClient } from "../services/supabase";
 
+function buildOrganizationSlug(name: string, userId: string): string {
+  const normalized = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  return normalized || `workspace-${userId.replace(/-/g, "").slice(0, 12)}`;
+}
+
 export function createAuthRouter(
   supabase: SupabaseClient,
   appUrl: string,
   supabaseUrl: string,
   anonKey: string,
-  serviceRoleKey?: string,
 ) {
   const router = Router();
 
@@ -57,23 +66,15 @@ export function createAuthRouter(
         return res.status(400).json({ error: "Organization name is required." });
       }
 
-      const orgSlug = slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const trimmedName = name.trim();
+      const userDb = getUserClient(supabaseUrl, anonKey, token);
+      const orgSlug = slug?.trim() || buildOrganizationSlug(trimmedName, user.id);
 
-      // Crear organización usando service_role key si está disponible
-      let adminDb = supabase;
-      if (serviceRoleKey) {
-        const { createClient } = await import("@supabase/supabase-js");
-        const supabaseUrl = process.env.SUPABASE_URL;
-        if (supabaseUrl) {
-          adminDb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
-        }
-      }
-
-      const { data: org, error: orgError } = await adminDb
-        .from("organizations")
-        .insert({ name: name.trim(), slug: orgSlug })
-        .select("*")
-        .single();
+      const { data: orgId, error: orgError } = await userDb
+        .rpc("create_organization_for_current_user", {
+          org_name: trimmedName,
+          org_slug: orgSlug,
+        });
 
       if (orgError) {
         if (orgError.code === "23505") {
@@ -82,17 +83,17 @@ export function createAuthRouter(
         throw orgError;
       }
 
-      // Agregar usuario como owner
-      const { error: memberError } = await adminDb
-        .from("organization_members")
-        .insert({
-          organization_id: org.id,
-          user_id: user.id,
-          role: "owner",
-          accepted_at: new Date().toISOString(),
-        });
+      const { data: org, error: selectError } = await userDb
+        .from("organizations")
+        .select("*")
+        .eq("id", orgId)
+        .maybeSingle();
 
-      if (memberError) throw memberError;
+      if (selectError) throw selectError;
+
+      if (!org) {
+        return res.status(500).json({ error: "Organization created but could not be loaded." });
+      }
 
       return res.status(201).json({ organization: org });
     } catch (error) {
@@ -118,20 +119,32 @@ export function createAuthRouter(
       }
 
       const userDb = getUserClient(supabaseUrl, anonKey, token);
+      const { error: ensureError } = await userDb.rpc("ensure_personal_organization_for_current_user");
+
+      if (ensureError) throw ensureError;
+
       const { data: memberships, error: memError } = await userDb
         .from("organization_members")
-        .select("role, organizations!inner(id, name, slug, currency)")
+        .select("role, organizations!inner(id, name, slug, currency, created_at)")
         .eq("user_id", user.id);
 
       if (memError) throw memError;
 
-      const organizations = (memberships ?? []).map((m: any) => ({
-        id: m.organizations.id,
-        name: m.organizations.name,
-        slug: m.organizations.slug,
-        currency: m.organizations.currency,
-        role: m.role,
-      }));
+      const organizations = (memberships ?? [])
+        .map((membership: any) => ({
+          id: membership.organizations.id,
+          name: membership.organizations.name,
+          slug: membership.organizations.slug,
+          currency: membership.organizations.currency,
+          role: membership.role,
+          createdAt: membership.organizations.created_at,
+        }))
+        .sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime())
+        .map(({ createdAt, ...organization }) => organization);
+
+      if (organizations.length === 0) {
+        return res.status(500).json({ error: "Could not load an active organization for this user." });
+      }
 
       return res.json({ user: { id: user.id, email: user.email }, organizations });
     } catch (error) {
