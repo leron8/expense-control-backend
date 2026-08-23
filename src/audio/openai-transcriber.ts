@@ -66,7 +66,7 @@ export class OpenAIAudioTranscriber implements AudioTranscriber {
   }
 
   private async downloadAudio(url: string): Promise<Buffer> {
-    const axios = await import("axios");
+    const axios = (await import("axios")).default;
     const response = await axios.get(url, {
       responseType: "arraybuffer",
       timeout: 30000,
